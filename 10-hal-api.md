@@ -56,6 +56,8 @@ typedef enum {
     RSS_CODEC_H265  = 1,
     RSS_CODEC_JPEG  = 2,
     RSS_CODEC_MJPEG = 3,    /* JPEG in streaming mode (continuous snap) */
+    RSS_CODEC_NV12  = 4,    /* not an encoder codec: a ring carrying raw NV12
+                               frames, packed (stride = width, w*h*3/2 bytes) */
 } rss_codec_t;
 ```
 
@@ -1910,3 +1912,73 @@ When a daemon calls a HAL function for an unsupported feature:
 3. **Silent fallback**: `rss_rc_mode_t` values that don't exist on old SDK
    (CAPPED_VBR, CAPPED_QUALITY) are silently mapped to VBR by the HAL.
    No error is returned; `get_caps()` reflects the actual mode in use.
+
+## 10. Neural Network API (`raptor_hal_nn.h`)
+
+`libraptor_hal_nn.a` runs a model: tensors in, tensors out. It needs no
+IMP or other vendor SDK, so any process can link it (rvd today, through
+the `hal_jzdl_*` shim; `rai` next) and it builds and runs on the host for
+tests. Where it sits in the pipeline: [32-nn-pipeline-design.md](32-nn-pipeline-design.md).
+
+```c
+rss_nn_t *nn = hal_nn_load("model.bin");          /* backend chosen by the file */
+hal_nn_inputs(nn, in, 1); hal_nn_outputs(nn, out, n);   /* shapes, types */
+hal_nn_run(nn, (const void *[]){ rgb }, o);        /* o[i] -> output i */
+hal_nn_free(nn);
+```
+
+### 10.1 Tensors
+
+```c
+typedef enum {
+    RSS_NN_U8  = 0,   /* real = scale * (code - zero_point) */
+    RSS_NN_F32 = 1,   /* scale 1, zero_point 0 */
+} rss_nn_dtype_t;
+
+typedef struct {
+    char name[RSS_NN_NAME_MAX];   /* 32 */
+    rss_nn_dtype_t dtype;
+    int rank;
+    int dims[RSS_NN_MAX_RANK];    /* 4; HWC at rank 3, an image input is H x W x 3, RGB */
+    float scale;
+    int zero_point;
+    size_t bytes;
+} rss_nn_tensor_t;
+```
+
+### 10.2 Model
+
+| Function | Contract |
+|---|---|
+| `rss_nn_t *hal_nn_load(const char *path)` | The first backend that recognizes the file takes it. NULL, logged, if none does or the file is invalid. Each backend is handed a zeroed `rss_nn_t` and frees what it allocated if it refuses. |
+| `void hal_nn_free(rss_nn_t *nn)` | Releases the model. |
+| `const char *hal_nn_backend(const rss_nn_t *nn)` | The backend running the model (`"ojzdl"`, ...). |
+| `int hal_nn_inputs/outputs(nn, rss_nn_tensor_t *t, int max)` | Fills up to `max` descriptions; returns how many the model has. |
+| `int hal_nn_run(nn, const void *const *in, const void **out)` | One inference. `in[i]` is input i's bytes. On `RSS_OK`, `out[i]` points at output i, owned by the model and valid until the next `hal_nn_run` or `hal_nn_free` (on the T31 the heads stay where ojzdl wrote them: no copy). |
+
+One `hal_nn_run` at a time per model: the caller serializes. Whether two
+models may run concurrently is the backend's to say. A model path may be
+`/proc/self/fd/<n>`, which is how a model verified by
+`rss_model_find()` is loaded (32-nn-pipeline-design.md, section 5).
+
+### 10.3 Pre- and post-processing
+
+Separate steps, so a model that is not a detector needs neither.
+
+| Function | Contract |
+|---|---|
+| `hal_nn_resize_create(src_w, src_h, dst_w, dst_h)`, `hal_nn_resize_nv12(r, nv12, rgb)`, `hal_nn_resize_free(r)` | NV12 frame to the model's RGB input, bilinear stretch; matches `jzdl::resize` exactly for the 640x360 to 416x320 / 320x416 sizes raptor uses. |
+| `hal_nn_yolo_create(param, input, heads, nheads)` | YOLOv5-style anchor heads (the shared decode). Thresholds, anchors and class count come from `param` (the `[motion]` keys). Checks the model's heads once: F32, HWC, c = 3 x (5 + classes), strides 8/16/32 of the input, in any order. NULL, logged, if they don't fit. |
+| `hal_nn_yolo_decode(y, data, frame_w, frame_h, result)` | Takes the heads' data in that order (`hal_nn_run`'s `out[]`), scales boxes from the model input to `frame_w` x `frame_h` as a stretch. |
+| `hal_nn_yolo_free(y)` | Releases the decoder. |
+
+### 10.4 Backends
+
+| Backend | Build | Platforms |
+|---|---|---|
+| ojzdl (open, CPU SIMD) | `OJZDL=1` | T31 (MXU2), T41 (MXU3) |
+
+The backend vtable is internal (`src/hal_nn_internal.h`): a new engine
+(onna for the T41 NNA, #25) is one entry in `src/hal_nn.c`, with no API
+change. Novatek and Infinity6C build no NN archive.
+
