@@ -213,7 +213,7 @@ make distclean
 
 | Variable | Description |
 |----------|-------------|
-| `PLATFORM` | Target SoC: T10, T20, T21, T23, T30, T31, T32, T33, T40, T41, A1 |
+| `PLATFORM` | Target SoC: T10, T20, T21, T23, T30, T31, T32, T33, T40, T41, A1, NA51055, INFINITY6C |
 | `CROSS_COMPILE` | Compiler prefix (e.g., `mipsel-linux-`) |
 | `SYSROOT` | Buildroot sysroot path (for shared lib linking) |
 
@@ -278,6 +278,8 @@ make distclean
 | `t40` | T40 | IMPVI | XBurst2 |
 | `t41` | T41 | IMPVI | XBurst2 |
 | `a1` | A1 | IMPVI | XBurst2, 1MB L2, no ISP -- uses RFS instead of RVD |
+| `NA51055` | Novatek NT98529 | HDAL | ARM; links `-lvendor_isp -lhdal` |
+| `INFINITY6C` | SigmaStar SSC377/378/379 | MI 3.0 | ARM; the HAL reaches the MI libraries through `dlopen`, so no vendor library is linked (see `11-hal-internals.md` section 11) |
 
 ### 2.3b Optional V4L2/OpenIMP backend flag
 
