@@ -900,7 +900,7 @@ raptor-hal/src/infinity6c/
     i6c_mi.h, i6c_mi.c # one table of MI entry points per module, and the loader
     hal_caps.c         # the backend's rss_hal_caps_t
     hal_common.c       # rss_hal_create, init/deinit, the ops table, bind
-    hal_rawframe.c     # raw NV12 frames of a cascaded stream
+    hal_rawframe.c     # raw NV12 frames of every stream but the main
     hal_framesource.c  # SNR -> VIF -> ISP -> SCL; a channel is an SCL output port
     hal_encoder.c      # VENC: H.264, H.265, JPEG
     hal_isp.c          # tuning, knob caps, orientation, sensor rate, day/night
@@ -946,21 +946,40 @@ Novatek build never reads the submodule.
 
 SNR -> VIF -> ISP -> SCL -> VENC. A framesource channel is an SCL output
 port; the main stream reaches its encoder through a ring, and a second H.26x
-stream is cascaded off the main's ring. rvd's FS -> OSD -> ENC chain is
-accepted and the OSD stage collapsed: text and images attach to each
-encoder's input, so a main and its sub carry their own regions, and covers
-attach to the scaler port, so one privacy mask covers every stream.
+stream is cascaded off the main's ring, or has a port of its own with
+`RSS_I6C_SUB_SOURCE=port`. rvd's FS -> OSD -> ENC chain is accepted and the
+OSD stage collapsed: text and images attach to each encoder's input, so a
+main and its sub carry their own regions, and covers attach to the scaler
+port, so the main's privacy mask covers its cascaded streams too, and a
+stream on its own port needs one there.
 
-A cascaded stream has no scaler port, so its raw frames (`fs_get_frame`)
-come from a spare one: `fs_set_frame_depth` above 0 takes the highest free
-port at the stream's size, and 0 gives it back. One channel is read at a
-time, and another answers `RSS_ERR_BUSY`. The main stream answers
-`RSS_ERR_NOTSUP`: its port feeds the encoder ring compressed. The port holds
-the depth plus two frames of media memory while it is open. Ports and
-framesource channels share one index, so while the raw frames hold port 3 a
-stream on channel 3 cannot be created. A privacy cover sits on the main
-stream's port, so it is not on the raw frames, as a framesource frame has
-none on Ingenic.
+Raw frames (`fs_get_frame`) are packed NV12, available while
+`fs_set_frame_depth` is above 0. Where they come from depends on the stream:
+
+- **A cascaded stream** has no scaler port, so its raw frames come from a
+  spare one: the highest free port, set to the stream's size, and given back
+  at depth 0. It holds the depth plus two frames of media memory while it is
+  open. No privacy mask is on that port, so these frames are uncovered.
+- **A stream on its own port** (`RSS_I6C_SUB_SOURCE=port`, 11.7) shares it
+  with the reader: no second port, and at depth 1, which rvd uses, no more
+  media memory. The frames stop when the stream is stopped, not when only its
+  encoder rests. They carry the privacy mask that is on that port. rvd puts
+  one on the sub's, so detection sees nothing while the sub's privacy is on.
+  With `[stream1] osd_enabled = false` there is none, and privacy covers
+  neither the sub's video nor its raw frames. An extra stream has one only
+  with `osd_enabled = true`: without it, privacy stops the encoder and the raw
+  frames stay uncovered.
+- **The main stream** answers `RSS_ERR_NOTSUP`: its port feeds the encoder
+  ring compressed.
+
+On a stream's own port the encoder's buffers are padded to 32 lines. A height
+that is no multiple of 32 makes `fs_get_frame` copy every frame to a packed
+one, before rvd's own copy to the `nn` ring and also when that has no reader;
+352 lines instead of 360 avoids it.
+
+One channel is read at a time: another answers `RSS_ERR_BUSY`, and so does a
+cascaded stream when no port is free. rvd ends detection with the sub stream,
+wherever the frames come from.
 
 ### 11.5 What answers `RSS_ERR_NOTSUP`
 
@@ -970,7 +989,7 @@ NULL, and `RSS_HAL_CALL` answers `RSS_ERR_NOTSUP`:
 | Area | Implemented | `RSS_ERR_NOTSUP` |
 |---|---|---|
 | System | `get_caps`, `sys_get_version`, `sys_get_timestamp`, `sys_rebase_timestamp`, `bind`, `unbind` | register access, CPU info, `sys_get_bind_by_dest` |
-| Framesource | create, set attributes, destroy, enable, disable; raw frames of a cascaded stream (`fs_set_frame_depth`, `fs_get_frame_depth`, `fs_get_frame`, `fs_release_frame`) | raw frames of the main stream, `fs_snap_frame`, rotation, FIFO, delay, pool, undistort |
+| Framesource | create, set attributes, destroy, enable, disable; raw frames of every stream but the main (`fs_set_frame_depth`, `fs_get_frame_depth`, `fs_get_frame`, `fs_release_frame`) | raw frames of the main stream, `fs_snap_frame`, rotation, FIFO, delay, pool, undistort |
 | Encoder | create and destroy channel and group, register, start, stop, poll, get and release frame, IDR, fd, rate-control mode, bitrate, GOP, frame rate, query | GOP attributes (`has_gop_attr` is false), QP and rate-control extras, ROI, VUI, crop, JPEG quality, buffer sharing |
 | ISP | exposure and sensor attributes; brightness, contrast, saturation, DRC, temper, defog, ae_comp and their knob caps; anti-flicker; running mode; hflip, vflip; sensor rate | sharpness, hue, sinter, DPC, highlight depress, backlight compensation, white balance, max gains, AE and AWB attributes, gamma, CCM, the per-sensor `_n` ops |
 | OSD | pool size; create and destroy group; start, stop; create, destroy, register and unregister region; region attributes, data, `osd_show_region` | `osd_get_region_attr`, `osd_get_group_region_attr`, `osd_show`, `osd_set_region_attr_with_timestamp`, `osd_attach_to_group`; the ISP OSD ops |
@@ -1011,8 +1030,19 @@ check does not cover them.
 
 The model has one NV12 input with even sides and one to three YOLOv5 heads:
 INT16, five dimensions, three anchors each, on the grid of stride 8, 16 or
-32. Anything else is refused at load, with the reason in the log. The API's
-input is RGB, so the backend converts each frame back to NV12.
+32, with a positive, finite scale. Anything else is refused at load, with the
+reason in the log, and so is a model that asks for a working buffer above
+64 MiB, which the driver can hang on. The API's input is RGB, so the backend
+converts each frame back to NV12.
+
+These checks do not find every damaged file: `libmi_ipu.so` does not check
+its contents for damage, and some damaged models load and then hang the
+camera at the first inference. With `[motion] model_sha256` set to the good
+file's hash, raptor refuses any other file before loading it, also one in the
+image.
+
+The MI libraries stay loaded after `hal_nn_free`, because each unload leaks
+the descriptors they hold on `/dev/mi_sys` and `/dev/mi_ipu`.
 
 ### 11.9 Tests and CI
 

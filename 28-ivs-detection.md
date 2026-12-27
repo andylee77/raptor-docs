@@ -179,9 +179,9 @@ The region takes a whole frame of media memory, and ROD's two buffers take
 two BGRA frames in `/dev/shm`. Declared hidden (`[osd.detect]` with
 `type = overlay`, `sub_only = true`, `visible = false`), it takes nothing in
 `/dev/shm` until `raptorctl rod show-element detect`, and on Infinity6C no
-media memory either. Hiding it again blanks it and keeps the memory. On
-Ingenic the OSD pool below is sized for it at startup
-all the same.
+media memory either. The first time, it can take about 10 s to appear.
+Hiding it again blanks it and keeps the memory. On Ingenic the OSD pool below
+is sized for it at startup all the same.
 
 The overlay has a transparent background — it composites over the
 encoded video without obscuring the scene.

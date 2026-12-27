@@ -877,7 +877,17 @@ Motion detection for RMD (state machine) and RVD (IVS pipeline).
 | `num_classes` | int | `4` | Number of classes (must match model) |
 | `conf_threshold` | int | `40` | Confidence threshold (0-100%) |
 | `nms_threshold` | int | `50` | NMS threshold (0-100%) |
-| `detect_interval_ms` | int | `0` | Least time between the starts of two inferences on the standalone (JZDL) inference thread; frames that arrive sooner are released untouched, so the next inference runs on a fresh frame. `0` = every frame (a negative value is taken as 0). Lower it to cap the CPU that detection takes |
+| `detect_interval_ms` | int | `0` | Least time between the starts of two inferences on the standalone (JZDL) inference thread; frames that arrive sooner are released untouched, so the next inference runs on a fresh frame. `0` = every frame (a negative value is taken as 0). Raise it to cap the CPU that detection takes. With `algorithm = ring`, the least time between the frames rvd publishes for `rai` |
+
+---
+
+### `[rai]`
+
+The NN daemon ([32-nn-pipeline-design.md](32-nn-pipeline-design.md), section 6).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `enabled` | bool | `false` | Run `rai`: detections from the frames rvd publishes with `[motion] algorithm = ring` |
 
 ---
 

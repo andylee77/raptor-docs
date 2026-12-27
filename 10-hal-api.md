@@ -1916,8 +1916,8 @@ When a daemon calls a HAL function for an unsupported feature:
 ## 10. Neural Network API (`raptor_hal_nn.h`)
 
 `libraptor_hal_nn.a` runs a model: tensors in, tensors out. It links no
-IMP or other vendor SDK, so any process can link it (rvd today, through
-the `hal_jzdl_*` shim; `rai` next) and it builds and runs on the host for
+IMP or other vendor SDK, so any process can link it (rvd, through the
+`hal_jzdl_*` shim, and `rai`) and it builds and runs on the host for
 tests. Only the `ipu` backend needs a vendor library, SigmaStar's, which it
 opens at run time. Where it sits in the pipeline: [32-nn-pipeline-design.md](32-nn-pipeline-design.md).
 
