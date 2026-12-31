@@ -130,7 +130,7 @@ https = true                    # HTTPS for signaling (enables Talk button)
 username = admin                # HTTP Basic auth username
 password = secret               # HTTP Basic auth password
 local_ip =                      # auto-detected if omitted
-audio_mode = auto               # auto (passthrough) or opus (always transcode)
+audio_mode = opus               # opus (always transcode), auto (passthrough) or pcmu
 opus_complexity = 2             # 0-10, transcode encoder complexity
 opus_bitrate = 64000            # transcode encoder bitrate (bps)
 ```
