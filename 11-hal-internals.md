@@ -1032,8 +1032,12 @@ The model has one NV12 input with even sides and one to three YOLOv5 heads:
 INT16, five dimensions, three anchors each, on the grid of stride 8, 16 or
 32, with a positive, finite scale. Anything else is refused at load, with the
 reason in the log, and so is a model that asks for a working buffer above
-64 MiB, which the driver can hang on. The API's input is RGB, so the backend
-converts each frame back to NV12.
+64 MiB, which the driver can hang on. The backend names the input
+`RSS_NN_NV12` ([10-hal-api.md](10-hal-api.md), 10.1), so `rai` keeps the
+frames in NV12. A frame of the model's input size goes to the IPU without a
+resize, which makes that the cheapest size for the sub stream: with an 800x480
+model on an SSC378DE, a run takes about 56 ms from an 800x480 sub stream and
+79 ms from a 960x540 one.
 
 These checks do not find every damaged file: `libmi_ipu.so` does not check
 its contents for damage, and some damaged models load and then hang the
